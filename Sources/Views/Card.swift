@@ -4,7 +4,55 @@ import SwiftUI
 struct Card: View {
   var resize: (CGFloat) -> Void = { _ in }
   @State var fading = Set<UUID>()
-  @State var undoIDs: [UUID] = []
+  private struct UndoNotice {
+    let id: UUID
+    let deleted: Bool
+    let token = UUID()
+  }
+  @State private var notices: [UndoNotice] = []
+
+  private var latestNotice: UndoNotice? {
+    notices.last { notice in
+      if notice.deleted { return store.data.trash.contains { $0.id == notice.id } }
+      return !fading.contains(notice.id)
+        && store.data.items.contains { $0.id == notice.id && $0.done }
+    }
+  }
+
+  private func offerUndo(_ id: UUID, deleted: Bool) {
+    let notice = UndoNotice(id: id, deleted: deleted)
+    notices.removeAll { $0.id == id }
+    notices.append(notice)
+    // Completion feedback appears after the row finishes fading.
+    let delay = deleted ? 0.0 : 0.6
+    if !deleted {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        guard notices.contains(where: { $0.token == notice.token }) else { return }
+        withAnimation(motion) { _ = fading.remove(id) }
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay + 5) {
+      withAnimation(motion) { notices.removeAll { $0.token == notice.token } }
+    }
+  }
+
+  func deleteTask(_ id: UUID) {
+    withAnimation(motion) {
+      store.discard(id)
+      guard store.data.trash.first?.id == id else { return }
+      expanded = nil
+      fading.remove(id)
+      offerUndo(id, deleted: true)
+    }
+  }
+
+  private func undo(_ notice: UndoNotice) {
+    guard notice.deleted else { return restore(notice.id) }
+    withAnimation(motion) {
+      store.recover(notice.id)
+      notices.removeAll { $0.token == notice.token }
+    }
+  }
   @State var rowFrames: [UUID: CGRect] = [:]
   @State var drag: LiveMove?
   @State var metrics = ScrollMetrics()
@@ -42,23 +90,16 @@ struct Card: View {
         finishMove()
       }
   }
-  private func edgeScroll() {
-    guard let current = drag, metrics.maxY > 0 else { return }
+  private var edgeTarget: CGFloat? {
+    guard let current = drag, metrics.maxY > 0 else { return nil }
     let y = current.finger
     let step = y < 28 ? max(-9, (y - 28) / 3) : min(9, max(0, (y - metrics.height + 28) / 3))
-    guard step != 0 else { return }
+    guard step != 0 else { return nil }
     let next = min(metrics.maxY, max(0, metrics.y + step))
-    if next != metrics.y { position.scrollTo(y: next) }
+    return next != metrics.y ? next : nil
   }
   @Environment(\.accessibilityReduceMotion) var reduce
   var motion: Animation? { reduce ? nil : .easeInOut(duration: 0.22) }
-  private var displayed: [Item] {
-    store.data.items.map { item in
-      var row = item
-      if fading.contains(item.id) { row.done = false }
-      return row
-    }
-  }
   func complete(_ id: UUID) {
     guard let i = store.data.items.firstIndex(where: { $0.id == id }) else { return }
     if store.data.items[i].done {
@@ -69,28 +110,13 @@ struct Card: View {
       expanded = nil
       fading.insert(id)
       store.data.items[i].done = true
-    }
-    let stamp = UUID()
-    timers[id] = stamp
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-      guard timers[id] == stamp else { return }
-      withAnimation(motion) {
-        fading.remove(id)
-        undoIDs.append(id)
-      }
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 5.6) {
-      guard timers[id] == stamp else { return }
-      withAnimation(motion) { undoIDs.removeAll { $0 == id } }
-      timers[id] = nil
+      offerUndo(id, deleted: false)
     }
   }
-  @State var timers: [UUID: UUID] = [:]
   func restore(_ id: UUID) {
-    timers[id] = nil
     withAnimation(motion) {
       fading.remove(id)
-      undoIDs.removeAll { $0 == id }
+      notices.removeAll { $0.id == id }
       if let i = store.data.items.firstIndex(where: { $0.id == id }) {
         store.data.items[i].done = false
         if selection != nil { selection = Urgency.Cutoffs(.now).category(store.data.items[i]) }
@@ -103,24 +129,17 @@ struct Card: View {
   @State var selection: Urgency? = nil
   @State var expanded: UUID?
   @FocusState private var writing: Bool
-  @State var pending: UUID?
-  var finished: Int { store.data.items.filter(\.done).count }
-  var remaining: Int { store.data.items.count - finished }
   var body: some View {
+    let index = store.taskIndex(fading: fading)
+    let tasks = store.data.items
+    let clock = RowClock(store.now)
+    let finished = index.finished
+    let remaining = tasks.count - finished
     VStack(spacing: 0) {
-      HStack {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(store.now, format: .dateTime.month().day().weekday(.wide))
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-          Text(composing ? "新建任务" : "ToDo List").font(
-            .system(size: composing ? 23 : 31, weight: .bold))
-        }
-        Spacer()
-        if !composing {
-          Text("\(remaining)").font(.system(size: 34, weight: .semibold, design: .rounded))
-            .contentTransition(.numericText(value: Double(remaining))).foregroundStyle(accent)
-        }
-      }.overlay(Grip())
+      ListHeading(
+        date: store.now, composing: composing, count: remaining,
+        rush: index.hasRush
+      ).overlay(Grip())
         .padding(.trailing, 40)
         .overlay(alignment: .trailing) {
           Button(action: collapse) {
@@ -180,15 +199,15 @@ struct Card: View {
         }
       } else {
         Group {
-          let groups = Urgency.groups(displayed, at: store.now)
+          let groups = index.groups
           let active = selection
-          let items = Urgency.visible(groups, selection: active)
+          let selectedRows = active.flatMap { groups[$0] } ?? []
           VStack(spacing: 0) {
             HStack(spacing: 0) {
               ForEach(Urgency.allCases, id: \.self) { level in
                 if level != .urgent { Spacer(minLength: 0) }
                 UrgencyTab(
-                  level: level, count: groups[level]?.filter { !fading.contains($0.id) }.count ?? 0,
+                  level: level, count: index.counts[level, default: 0],
                   selected: active == level
                 ) {
                   selection = active == level ? nil : level
@@ -205,7 +224,7 @@ struct Card: View {
               ).padding(.bottom, 6)
             ScrollView(.vertical, showsIndicators: false) {
               VStack(spacing: 0) {
-                if items.isEmpty {
+                if active == nil ? groups.isEmpty : selectedRows.isEmpty {
                   Text(active == nil ? "暂无待办事项" : "本栏暂无任务").font(.callout).foregroundStyle(
                     .secondary
                   )
@@ -217,22 +236,26 @@ struct Card: View {
                       Capsule().fill(level.color.opacity(0.58))
                         .frame(height: 1).padding(.vertical, 4)
                         .accessibilityLabel(level.rawValue)
-                      ForEach(section) { item in
+                      ForEach(section) { ref in
                         row(
-                          item, now: store.now, divider: item.id != section.last?.id,
+                          tasks[ref.offset], clock: clock, divider: ref.id != section.last?.id,
                           sortable: section.count > 1)
                       }
                     }
                   }
                 } else {
-                  ForEach(items) { row($0, now: store.now, sortable: items.count > 1) }
+                  ForEach(selectedRows) { ref in
+                    row(tasks[ref.offset], clock: clock, sortable: selectedRows.count > 1)
+                  }
                 }
                 if store.data.showDone && finished > 0 {
                   Text("已完成").font(.caption).foregroundStyle(.secondary).frame(
                     maxWidth: .infinity, alignment: .leading
                   ).padding(.vertical, 10)
-                  ForEach(store.data.items.filter { $0.done && !fading.contains($0.id) }) {
-                    row($0, now: store.now)
+                  LazyVStack(spacing: 0) {
+                    ForEach(index.completed) { ref in
+                      row(tasks[ref.offset], clock: clock)
+                    }
                   }
                 }
               }.padding(.bottom, 8)
@@ -257,9 +280,9 @@ struct Card: View {
                 drag = current
               }
             }
-            .task(id: drag?.source) {
-              while !Task.isCancelled && drag != nil {
-                edgeScroll()
+            .task(id: edgeTarget != nil) {
+              while !Task.isCancelled, let next = edgeTarget {
+                position.scrollTo(y: next)
                 try? await Task.sleep(for: .milliseconds(20))
               }
             }
@@ -283,13 +306,18 @@ struct Card: View {
             }
           }
           Spacer()
-          if let id = undoIDs.last, store.data.items.contains(where: { $0.id == id && $0.done }) {
+          if let notice = latestNotice {
             Button {
-              restore(id)
+              undo(notice)
             } label: {
               HStack(spacing: 5) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("已完成")
+                if notice.deleted {
+                  Image(systemName: "trash")
+                  Text("已删除")
+                } else {
+                  Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                  Text("已完成")
+                }
                 Text("撤销").foregroundStyle(accent)
               }
             }.transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -311,20 +339,6 @@ struct Card: View {
     .overlay(
       RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(.white.opacity(0.28))
     )
-    .alert(
-      "移到最近删除？可在 30 天内恢复。",
-      isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-      presenting: pending
-    ) { id in
-      Button("取消", role: .cancel) {}
-      Button("删除", role: .destructive) {
-        do {
-          timers[id] = nil
-          undoIDs.removeAll { $0 == id }
-          store.discard(id)
-        }
-      }
-    }
   }
   var blank: Bool { store.data.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   func submit() {

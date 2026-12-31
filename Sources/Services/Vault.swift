@@ -33,8 +33,8 @@ final class Vault {
     let path = dir.appending(path: Codec.hash(raw) + ".original")
     if !fm.fileExists(atPath: path.path) { try Archives.write(raw, to: path) }
   }
-  private func write(_ raw: Data) throws {
-    _ = try Codec.decode(raw)
+  // All callers pass bytes round-trip validated by Codec.encode.
+  private func writeValidated(_ raw: Data) throws {
     if let last {
       guard (try? Data(contentsOf: file)) == last else { throw VaultError.changed }
     } else if fm.fileExists(atPath: file.path) {
@@ -55,7 +55,7 @@ final class Vault {
         throw VaultError.missing
       }
       let initial = ListData()
-      try write(Codec.encode(initial))
+      try writeValidated(Codec.encode(initial))
       return initial
     }
     guard try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
@@ -74,7 +74,7 @@ final class Vault {
       try archives.capture(raw, kind: "upgrades", now: now)
       try archives.capture(raw, kind: "daily", now: now)
       try archives.saveIndex()
-      try write(Codec.encode(data))
+      try writeValidated(Codec.encode(data))
     }
     if !fm.fileExists(atPath: marker.path) { try Archives.write(Data("2".utf8), to: marker) }
     try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -99,7 +99,7 @@ final class Vault {
       if snapshot { try archives.capture(raw, kind: "snapshots", now: now) }
       try archives.prune(now)
     }
-    try write(encoded)
+    try writeValidated(encoded)
     lastDay = day
   }
   func maintain(_ now: Date) throws {
@@ -124,10 +124,10 @@ final class Vault {
   func restore(_ incoming: ListData, now: Date = .now) throws -> ListData {
     var next = Codec.normalized(incoming)
     next.expire(now)
-    let bytes = try Codec.encode(next)
     if damaged {
+      let bytes = try Codec.encode(next)
       if let last { try preserve(last) }
-      try write(bytes)
+      try writeValidated(bytes)
       damaged = false
     } else {
       try commit(next, now: now, important: true)

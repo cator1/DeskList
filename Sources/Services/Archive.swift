@@ -24,20 +24,30 @@ enum Codec {
     _ = try decode(bytes)
     return bytes
   }
+  // Check the envelope before decoding tasks, including for future file versions.
+  // Reusing the decoder avoids a second JSON tree for the whole archive.
+  private struct Document: Decodable {
+    enum Key: String, CodingKey { case schemaVersion, deletedItems }
+    let list: ListData
+    init(from decoder: Decoder) throws {
+      let fields = try decoder.container(keyedBy: Key.self)
+      if fields.contains(.schemaVersion) {
+        guard (try? fields.decode(Int.self, forKey: .schemaVersion)) == 2 else {
+          throw VaultError.newer
+        }
+        guard fields.contains(.deletedItems), try !fields.decodeNil(forKey: .deletedItems) else {
+          throw VaultError.damaged
+        }
+      } else if fields.contains(.deletedItems) {
+        throw VaultError.damaged
+      }
+      list = try ListData(from: decoder)
+    }
+  }
+
   static func decode(_ bytes: Data) throws -> ListData {
     guard bytes.count <= limit else { throw VaultError.tooLarge }
-    guard let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
-      throw VaultError.damaged
-    }
-    if object.keys.contains("schemaVersion") {
-      guard let version = object["schemaVersion"] as? Int, version == 2 else {
-        throw VaultError.newer
-      }
-      guard object["deletedItems"] is [Any] else { throw VaultError.damaged }
-    } else if object["deletedItems"] != nil {
-      throw VaultError.damaged
-    }
-    let list = try JSONDecoder().decode(ListData.self, from: bytes)
+    let list = try JSONDecoder().decode(Document.self, from: bytes).list
     var ids = Set<UUID>()
     func valid(_ d: Date?) -> Bool {
       guard let d else { return true }
@@ -45,11 +55,13 @@ enum Codec {
     }
     guard valid(list.draftDue), list.trash.allSatisfy({ valid($0.deletedAt) && $0.position >= 0 })
     else { throw VaultError.damaged }
-    for item in list.items + list.trash.map({ $0.item }) {
+    func validate(_ item: Item) throws {
       guard ids.insert(item.id).inserted, valid(item.created), valid(item.due) else {
         throw VaultError.damaged
       }
     }
+    for item in list.items { try validate(item) }
+    for entry in list.trash { try validate(entry.item) }
     return list
   }
   static func normalized(_ input: ListData) -> ListData {
@@ -112,10 +124,10 @@ final class Archives {
   static let kinds = ["daily", "snapshots", "upgrades"]
   init(_ root: URL) { self.root = root }
   static func day(_ now: Date) -> String {
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.dateFormat = "yyyyMMdd"
-    return f.string(from: now)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    let parts = calendar.dateComponents([.year, .month, .day], from: now)
+    return String(format: "%04d%02d%02d", parts.year!, parts.month!, parts.day!)
   }
   func directory(_ kind: String) -> URL { root.appending(path: "backups").appending(path: kind) }
   func location(_ entry: ArchiveEntry) -> URL { directory(entry.kind).appending(path: entry.file) }

@@ -18,8 +18,19 @@ final class Store: ObservableObject {
   private var cleanupDay = ""
   private var pending: DispatchWorkItem?
   private(set) var writeCount = 0
+  private var cachedIndex: TaskIndex?
+  func taskIndex(at instant: Date? = nil, fading: Set<UUID> = []) -> TaskIndex {
+    let limits = Urgency.Cutoffs(instant ?? now)
+    if !fading.isEmpty { return TaskIndex(data.items, limits: limits, fading: fading) }
+    if let cachedIndex, cachedIndex.limits == limits { return cachedIndex }
+    let index = TaskIndex(data.items, limits: limits)
+    cachedIndex = index
+    return index
+  }
+
   @Published var data = ListData() {
     didSet {
+      if !editing { cachedIndex = nil }
       guard !applying else { return }
       if editing {
         deferWrite()
@@ -30,7 +41,7 @@ final class Store: ObservableObject {
     }
   }
 
-  // Only text entry is coalesced. Structural changes always commit synchronously.
+  // Only edit text here. Structural mutations must invalidate the index and queue a save.
   func editText(_ change: (inout ListData) -> Void) {
     editing = true
     defer { editing = false }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
   var dataWindows: [ObjectIdentifier: NSWindowController] = [:]
   var panel: Panel!
   var cardView: NSView!
@@ -17,6 +17,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var desiredHeight = initialHeight
   var ready = false
   var lockHeight: CGFloat { CGFloat(UserDefaults.standard.double(forKey: "LockedCardHeight")) }
+  let pinItem = NSMenuItem(title: "临时置顶", action: #selector(togglePin), keyEquivalent: "")
   let lockItem = NSMenuItem(title: "锁定当前高度", action: #selector(toggleLock), keyEquivalent: "")
   let toggleItem = NSMenuItem(title: "收起到侧边", action: #selector(toggle), keyEquivalent: "")
   let store = Store(
@@ -25,7 +26,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     panel = Panel(
       contentRect: NSRect(x: 0, y: 0, width: 354, height: initialHeight),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.title = "ToDo List"
+    panel.title = "Todo List"
     panel.backgroundColor = .clear
     panel.isOpaque = false
     panel.hasShadow = true
@@ -58,7 +59,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     tab.takesFocus = false
     tab.animationBehavior = .none
-    tab.title = "展开 ToDo List"
+    tab.title = "展开 Todo List"
     tab.backgroundColor = .clear
     tab.isOpaque = false
     tab.hasShadow = true
@@ -86,23 +87,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     ready = true
     status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     status.button?.image = NSImage(
-      systemSymbolName: "checklist", accessibilityDescription: "ToDo List")
+      systemSymbolName: "checklist", accessibilityDescription: "Todo List")
     let menu = NSMenu()
-    toggleItem.target = self
-    menu.addItem(toggleItem)
-    lockItem.state = lockHeight > 0 ? .on : .off
-    lockItem.target = self
-    menu.addItem(lockItem)
-    menu.addItem(withTitle: "全部恢复按截止时间排序", action: #selector(automaticOrder), keyEquivalent: "")
-      .target = self
-    menu.addItem(.separator())
-    for (title, action) in [
-      ("临时置顶", #selector(bring)), ("放回桌面", #selector(desktop)), ("重置位置", #selector(reset)),
-      ("退出 ToDo List", #selector(quit)),
-    ] {
-      menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+    menu.delegate = self
+    for item in [toggleItem, pinItem, lockItem] {
+      item.target = self
+      menu.addItem(item)
     }
+    menu.addItem(withTitle: "重置位置", action: #selector(reset), keyEquivalent: "").target = self
+    menu.addItem(.separator())
+    menu.addItem(withTitle: "恢复默认排序", action: #selector(automaticOrder), keyEquivalent: "")
+      .target = self
     addDataMenu(menu)
+    menu.addItem(.separator())
+    menu.addItem(withTitle: "退出 Todo List", action: #selector(quit), keyEquivalent: "").target = self
     status.menu = menu
     startEvents()
     if store.locked {
@@ -113,13 +111,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
     }
   }
-  @objc func desktop() {
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    pinItem.title = panel.level == .floating ? "解除置顶" : "临时置顶"
+    lockItem.title = lockHeight > 0 ? "解锁高度" : "锁定当前高度"
+  }
+  @objc func togglePin() {
+    if panel.level == .floating { desktop() } else { bring() }
+  }
+  func desktop() {
     panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
     tab.level = panel.level
     if !folded { panel.orderFrontRegardless() }
     if ready { checkPointer() }
   }
-  @objc func bring() {
+  func bring() {
     setFolded(false)
     panel.level = .floating
     panel.makeKeyAndOrderFront(nil)
@@ -127,9 +132,11 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   @objc func reset() {
     guard let f = NSScreen.screens.first?.visibleFrame else { return }
     setFolded(false, animated: false)
-    home = NSRect(
-      x: f.minX + 24, y: f.midY - panel.frame.height / 2, width: 354, height: panel.frame.height)
-    panel.setFrameTopLeftPoint(NSPoint(x: f.minX + 24, y: f.midY + panel.frame.height / 2))
+    let x = max(f.minX, f.maxX - panel.frame.width - 12)
+    let top = min(f.maxY, max(f.maxY - 24, f.minY + panel.frame.height))
+    panel.setFrameTopLeftPoint(NSPoint(x: x, y: top))
+    applyHeight()
+    home = panel.frame
     panel.saveFrame(usingName: "Location")
   }
   @objc func quit() { NSApp.terminate(nil) }

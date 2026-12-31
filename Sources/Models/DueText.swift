@@ -5,6 +5,13 @@ enum DueText {
     -> String
   {
     let seconds = due.timeIntervalSince(now)
+    if !done && seconds < 0 {
+      let late = Int(-seconds)
+      if late < 60 { return "刚刚逾期" }
+      let amount =
+        late >= 86400 ? "\(late/86400) 天" : (late >= 3600 ? "\(late/3600) 小时" : "\(late/60) 分钟")
+      return "已逾期 " + amount
+    }
     let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: due)
     let time = String(format: "%02d:%02d", parts.hour!, parts.minute!)
     let days = calendar.dateComponents(
@@ -14,13 +21,6 @@ enum DueText {
       (calendar.component(.year, from: now) == parts.year ? "" : "\(parts.year!)年")
       + "\(parts.month!)月\(parts.day!)日"
     if done { return date + " " + time }
-    if seconds < 0 {
-      let late = Int(-seconds)
-      if late < 60 { return "刚刚逾期" }
-      let amount =
-        late >= 86400 ? "\(late/86400) 天" : (late >= 3600 ? "\(late/3600) 小时" : "\(late/60) 分钟")
-      return "已逾期 " + amount
-    }
     if days == 0 {
       let minutes = max(1, Int(ceil(seconds / 60)))
       let rest =

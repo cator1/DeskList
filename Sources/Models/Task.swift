@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct Item: Identifiable, Codable {
+struct Item: Identifiable, Codable, Equatable {
   var id = UUID()
   var title: String
   var note = ""
@@ -30,7 +30,7 @@ enum Urgency: String, CaseIterable {
     case .later: return .teal
     }
   }
-  struct Cutoffs {
+  struct Cutoffs: Equatable {
     let urgentEnd: Date
     let soonEnd: Date
     init(_ now: Date, calendar: Calendar = .current) {
@@ -71,19 +71,59 @@ enum Urgency: String, CaseIterable {
     return allCases.flatMap { groups[$0] ?? [] }
   }
   static func groups(_ items: [Item], at now: Date) -> [Self: [Item]] {
-    let pending = items.filter { !$0.done }.sorted {
-      ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture)
+    TaskIndex(items, limits: Cutoffs(now)).groups.mapValues { rows in
+      rows.map { items[$0.offset] }
     }
-    let limits = Cutoffs(now)
-    var groups = Dictionary(grouping: pending) { limits.category($0) }
-    for (level, items) in groups {
-      let positions = items.indices.filter {
-        items[$0].rankedGroup == level.rawValue && items[$0].rank != nil
+  }
+}
+
+// Positions belong to one structural revision. Text edits read the latest item at
+// that position, so neither titles nor notes are duplicated in the cache.
+struct TaskIndex {
+  struct Row: Identifiable {
+    let id: UUID
+    let offset: Int
+  }
+  let limits: Urgency.Cutoffs
+  private(set) var groups: [Urgency: [Row]] = [:]
+  private(set) var completed: [Row] = []
+  private(set) var counts: [Urgency: Int] = [:]
+  private(set) var dates: [Date] = []
+  private(set) var finished = 0
+  var hasRush: Bool { counts[.urgent, default: 0] > 0 }
+
+  init(_ items: [Item], limits: Urgency.Cutoffs, fading: Set<UUID> = []) {
+    self.limits = limits
+    for (offset, item) in items.enumerated() {
+      let row = Row(id: item.id, offset: offset)
+      let level = limits.category(item)
+      if item.done {
+        finished += 1
+        if !fading.contains(item.id) {
+          completed.append(row)
+          continue
+        }
+      } else {
+        counts[level, default: 0] += 1
+        if let due = item.due { dates.append(due) }
       }
-      let sorted = positions.map { items[$0] }.sorted { $0.rank! < $1.rank! }
-      for (index, item) in zip(positions, sorted) { groups[level]?[index] = item }
+      groups[level, default: []].append(row)
     }
-    return groups
+    for level in Urgency.allCases {
+      guard var rows = groups[level], rows.count > 1 else { continue }
+      rows.sort {
+        (items[$0.offset].due ?? .distantFuture) < (items[$1.offset].due ?? .distantFuture)
+      }
+      let positions = rows.indices.filter {
+        let item = items[rows[$0].offset]
+        return item.rankedGroup == level.rawValue && item.rank != nil
+      }
+      let ranked = positions.map { rows[$0] }.sorted {
+        items[$0.offset].rank! < items[$1.offset].rank!
+      }
+      for (index, row) in zip(positions, ranked) { rows[index] = row }
+      groups[level] = rows
+    }
   }
 }
 struct ListData: Codable {

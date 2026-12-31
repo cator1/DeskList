@@ -40,6 +40,22 @@ let restored = Store(path)
 restored.add()
 let red = Store(path).data
 precondition(red.draftRush == nil && red.items.first?.manualRush == true)
+// Undo consecutive deletions individually, preserving order and completion state.
+do {
+  let testStore = Store(scratch.appending(path: "undo.json"))
+  let first = Item(title: "first", manualRush: true)
+  var second = Item(title: "second")
+  second.done = true
+  testStore.data.items = [first, second]
+  testStore.discard(first.id)
+  testStore.discard(second.id)
+  testStore.recover(second.id)
+  precondition(
+    testStore.data.items.first?.done == true && testStore.data.trash.first?.id == first.id)
+  testStore.recover(first.id)
+  precondition(testStore.data.items.map(\.id) == [first.id, second.id])
+  precondition(testStore.data.items.first?.manualRush == true && testStore.data.trash.isEmpty)
+}
 try Data("bad".utf8).write(to: path)
 let u = Store(path)
 precondition(u.locked)
@@ -169,7 +185,61 @@ typed.editText { $0.draft = "commit" }
 typed.add()
 precondition(Store(typed.url).data.items.first?.title == "commit")
 let minute = Calendar.current.dateInterval(of: .minute, for: now)!.end
-precondition(RefreshPlan.next(now: now, folded: false, dates: [day(2)]) == minute)
+precondition(RefreshPlan.next(now: now, folded: false, dates: [day(2)]) == day(1))
+let laterToday = now.addingTimeInterval(7200)
+precondition(RefreshPlan.next(now: now, folded: false, dates: [laterToday]) == minute)
+precondition(
+  RefreshPlan.next(now: now, folded: false, dates: [laterToday], visible: false)
+    == laterToday.addingTimeInterval(0.1))
+for (offset, wait): (Double, Double) in [
+  (125, 5), (60, 60.1), (0, 0.1), (-1, 59), (-59, 1), (-60, 60), (-3599, 1),
+  (-3600, 3600), (-7201, 3599), (-86399, 1), (-172799, 1),
+] {
+  let due = now.addingTimeInterval(offset)
+  let next = RefreshPlan.next(now: now, folded: false, dates: [due, day(4)])
+  precondition(abs(next.timeIntervalSince(now) - wait) < 0.001)
+  precondition(DueText.label(due, now: now) != DueText.label(due, now: next))
+}
+precondition(RefreshPlan.next(now: now, folded: false, dates: [day(-3)]) == day(1))
+precondition(RefreshPlan.next(now: now, folded: true, dates: [day(-1)]) == day(1))
+do {
+  var cal = Calendar(identifier: .gregorian)
+  cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+  let start = cal.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 22))!
+  let change = RefreshPlan.next(now: start, folded: true, dates: [], calendar: cal)
+  precondition(change == start.addingTimeInterval(3600))
+  precondition(Urgency.Cutoffs(change, calendar: cal) != Urgency.Cutoffs(start, calendar: cal))
+}
+do {
+  let indexed = Store(scratch.appending(path: "indexed.json"))
+  indexed.now = now
+  indexed.data.items = [a, b, c]
+  precondition(indexed.taskIndex().counts[.urgent] == 2)
+  indexed.editText { $0.items[0].title = "edited" }
+  let row = indexed.taskIndex().groups[.urgent]!.first!
+  precondition(indexed.data.items[row.offset].title == "edited")
+  indexed.data.items[0].done = true
+  let transient = indexed.taskIndex(fading: [a.id])
+  precondition(transient.groups[.urgent]?.count == 2 && transient.counts[.urgent] == 1)
+  precondition(transient.completed.isEmpty && transient.finished == 1)
+  precondition(indexed.taskIndex().completed.first?.id == a.id)
+  indexed.now = day(2)
+  precondition(indexed.taskIndex().counts[.urgent] == 2)
+  indexed.data.items[2].due = nil
+  precondition(indexed.taskIndex().dates == [b.due!])
+  indexed.data.items[2].manualRush = true
+  precondition(indexed.taskIndex().counts[.urgent] == 2)
+  for time in [now, day(1), day(2)] {
+    for due in [day(-4), now.addingTimeInterval(-3666), now, day(1), day(2), day(8)] {
+      for done in [true, false] {
+        let ref = RowClock(time).displayTime(for: Item(title: "row", due: due, done: done))
+        precondition(
+          DueText.label(due, now: ref, done: done) == DueText.label(due, now: time, done: done))
+      }
+    }
+  }
+}
+print("PASS refresh schedule, occlusion, DST, task index, row dates")
 precondition(RefreshPlan.next(now: now, folded: true, dates: []) == day(1))
 let deadline = now.addingTimeInterval(3)
 precondition(
@@ -186,6 +256,17 @@ func verifyProtection() throws {
   let base = scratch.appending(path: "vault")
   try Archives.mkdir(base)
   let file = base.appending(path: "tasks.json")
+  for prefix in [
+    #""schemaVersion":2,"#, #""schemaVersion":2,"deletedItems":null,"#,
+    #""deletedItems":[],"#, #""schemaVersion":2,"deletedItems":{},"#,
+  ] {
+    let bytes = Data(("{" + prefix + #""items":[],"draft":"","showDone":false}"#).utf8)
+    rejected { _ = try Codec.decode(bytes) }
+  }
+  do {
+    _ = try Codec.decode(Data(#"{"schemaVersion":3}"#.utf8))
+    fatalError("Future version accepted")
+  } catch VaultError.newer {}
   let initial = Item(title: "sample", note: "notes", manualRush: true, rank: 4, rankedGroup: "Rush")
   var oldList = ListData(items: [initial], draft: "draft")
   oldList.schemaVersion = nil

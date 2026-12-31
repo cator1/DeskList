@@ -18,11 +18,9 @@ enum Dialog {
 
 extension Delegate {
   func addDataMenu(_ menu: NSMenu) {
-    let at = max(0, menu.numberOfItems - 1)
-    menu.insertItem(.separator(), at: at)
-    menu.insertItem(withTitle: "最近删除…", action: #selector(openTrash), keyEquivalent: "", at: at + 1)
+    menu.addItem(withTitle: "最近删除…", action: #selector(openTrash), keyEquivalent: "")
       .target = self
-    let parent = menu.insertItem(withTitle: "数据管理", action: nil, keyEquivalent: "", at: at + 2)
+    let parent = menu.addItem(withTitle: "数据管理", action: nil, keyEquivalent: "")
     let sub = NSMenu()
     for (title, selector) in [
       ("立即备份", #selector(backupNow)), ("历史版本与恢复…", #selector(history)),
@@ -33,7 +31,6 @@ extension Delegate {
       sub.addItem(withTitle: title, action: selector, keyEquivalent: "").target = self
     }
     parent.submenu = sub
-    menu.insertItem(.separator(), at: at + 3)
   }
   func showWindow<V: View>(_ title: String, _ view: V) {
     if let existing = NSApp.windows.first(where: { $0.title == title && $0.isVisible }) {

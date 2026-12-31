@@ -33,7 +33,7 @@ extension Delegate {
       || !(panel.childWindows ?? []).isEmpty || NSApp.modalWindow != nil || typing
     let protect =
       temporary
-      || (!folded && (panel.level == .floating || Urgency.hasRush(store.data.items, at: .now)))
+      || (!folded && (panel.level == .floating || store.taskIndex(at: .now).hasRush))
     if let target = hover.update(
       now: now, folded: folded, onTab: folded && onTab,
       onCard: panel.frame.contains(point), protected: protect)
@@ -101,14 +101,33 @@ extension Delegate {
     refreshClock()
     checkPointer()
   }
+  func windowDidChangeOcclusionState(_ notification: Notification) {
+    guard ready, notification.object as? NSWindow === panel, !folded, !busy else { return }
+    if panel.occlusionState.contains(.visible) {
+      refreshClock()
+    } else {
+      scheduleClock()
+    }
+  }
+
   func refreshClock() {
-    clockTimer?.invalidate()
     guard !sleeping else { return }
     let now = Date()
     store.now = now
     store.maintain(now)
-    let dates = store.data.items.compactMap { $0.done ? nil : $0.due }
-    let next = RefreshPlan.next(now: now, folded: folded, dates: dates)
+    scheduleClock()
+  }
+
+  func scheduleClock() {
+    // Start from the last displayed instant so a deadline crossed during a
+    // window animation is still scheduled, even if it is already in the past.
+    let now = store.now
+    clockTimer?.invalidate()
+    guard !sleeping else { return }
+    let dates = store.taskIndex(at: now).dates
+    let next = RefreshPlan.next(
+      now: now, folded: folded, dates: dates,
+      visible: panel.occlusionState.contains(.visible))
     let timer = Timer(
       fireAt: next, interval: 0, target: self, selector: #selector(clockChanged), userInfo: nil,
       repeats: false)

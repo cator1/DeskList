@@ -4,13 +4,18 @@ cd "$(dirname "$0")/.."
 mkdir -p .build/cache
 flags=(-j 4 -swift-version 5 -module-cache-path .build/cache)
 sources=(Sources/{App,Models,Services,Views}/*.swift)
-if [[ ${1:-} == test ]]; then
+if [[ ${1:-} == test || ${1:-} == benchmark ]]; then
   tests=()
   for f in "${sources[@]}"; do
     [[ "$f" == Sources/App/main.swift ]] || tests+=("$f")
   done
-  swiftc "${flags[@]}" "${tests[@]}" Tests/main.swift -o .build/Tests
-  .build/Tests
+  if [[ $1 == benchmark ]]; then
+    swiftc "${flags[@]}" -O -whole-module-optimization "${tests[@]}" Tests/Performance/main.swift -o .build/Performance
+    .build/Performance
+  else
+    swiftc "${flags[@]}" "${tests[@]}" Tests/main.swift -o .build/Tests
+    .build/Tests
+  fi
   exit
 fi
 app=.build/DeskList.app

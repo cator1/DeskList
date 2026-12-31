@@ -5,7 +5,6 @@ extension Delegate {
   @objc func toggleLock() {
     UserDefaults.standard.set(
       lockHeight > 0 ? 0.0 : Double(panel.frame.height), forKey: "LockedCardHeight")
-    lockItem.state = lockHeight > 0 ? .on : .off
     applyHeight()
   }
   @objc func automaticOrder() { store.resetOrder() }
@@ -48,7 +47,7 @@ extension Delegate {
     store.flush()
     folded = value
     refreshClock()
-    toggleItem.title = value ? "展开 ToDo List" : "收起到侧边"
+    toggleItem.title = value ? "展开 Todo List" : "收起到侧边"
     if value {
       panel.makeFirstResponder(nil)
       home = panel.frame
@@ -103,6 +102,8 @@ extension Delegate {
       cardView.setFrameOrigin(.zero)
       panel.setFrameOrigin(home.origin)
       busy = false
+      // The panel was still ordered out when the expansion began.
+      if !value { scheduleClock() }
       applyHeight()
       checkPointer()
     }

@@ -7,16 +7,13 @@ struct TabSignal: Equatable {
   var working = false
   var pending = false
   init(_ items: [Item], now: Date) {
-    let limits = Urgency.Cutoffs(now)
-    for item in items where !item.done {
-      pending = true
-      if let due = item.due, due < now { overdue = true }
-      switch limits.category(item) {
-      case .urgent: rush += 1
-      case .soon: working = true
-      case .later: break
-      }
-    }
+    self.init(TaskIndex(items, limits: Urgency.Cutoffs(now)), now: now)
+  }
+  init(_ index: TaskIndex, now: Date) {
+    rush = index.counts[.urgent, default: 0]
+    working = index.counts[.soon, default: 0] > 0
+    pending = !index.counts.isEmpty
+    overdue = index.dates.contains { $0 < now }
   }
   var color: Color { rush > 0 ? .red : working ? .orange : pending ? accent : .secondary }
 }
@@ -27,7 +24,7 @@ struct EdgeTab: View {
   var body: some View {
     Button(action: expand) {
       Group {
-        let signal = TabSignal(store.data.items, now: store.now)
+        let signal = TabSignal(store.taskIndex(), now: store.now)
         VStack(spacing: 5) {
           Image(systemName: "checklist").foregroundStyle(signal.color).font(
             .system(size: 16, weight: .medium))
@@ -49,6 +46,6 @@ struct EdgeTab: View {
         )
         .contentShape(Rectangle())
     }.buttonStyle(.plain).focusable(false).focusEffectDisabled()
-      .pointerStyle(.link).accessibilityLabel("展开 ToDo List")
+      .accessibilityLabel("展开 Todo List")
   }
 }

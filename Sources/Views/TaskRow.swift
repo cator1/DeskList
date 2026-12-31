@@ -1,6 +1,74 @@
 import AppKit
 import SwiftUI
 
+// Rows with distant deadlines share the same display time for a whole day.
+struct RowClock {
+  let now: Date
+  let day: DateInterval
+  init(_ now: Date, calendar: Calendar = .current) {
+    self.now = now
+    day = calendar.dateInterval(of: .day, for: now)!
+  }
+  func displayTime(for item: Item) -> Date {
+    guard !item.done, let due = item.due, due < day.end else { return day.start }
+    let late = now.timeIntervalSince(due)
+    if late >= 60 {
+      let unit: TimeInterval = late < 3600 ? 60 : (late < 86400 ? 3600 : 86400)
+      return due.addingTimeInterval(floor(late / unit) * unit)
+    }
+    return now
+  }
+}
+
+private struct RowContent: View, Equatable {
+  let card: Card
+  let item: Item
+  let now: Date
+  let open: Bool
+  let fading: Bool
+  let sortable: Bool
+  let divider: Bool
+  let reduce: Bool
+  let lifted: Bool
+  let displacement: CGFloat
+  let target: UUID?
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.item == rhs.item && lhs.now == rhs.now && lhs.open == rhs.open
+      && lhs.fading == rhs.fading && lhs.sortable == rhs.sortable
+      && lhs.divider == rhs.divider && lhs.reduce == rhs.reduce
+      && lhs.lifted == rhs.lifted && lhs.displacement == rhs.displacement
+      && lhs.target == rhs.target
+  }
+
+  var body: some View {
+    card.rowContent(
+      item, now: now, open: open, dimmed: fading, divider: divider, sortable: sortable
+    )
+    .background {
+      if lifted {
+        RoundedRectangle(cornerRadius: 11).fill(.regularMaterial)
+          .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(accent.opacity(0.42)))
+          .shadow(color: .black.opacity(0.17), radius: 5, y: 2)
+      }
+    }
+    .offset(y: displacement)
+    .animation(
+      lifted || reduce ? nil : .easeOut(duration: 0.15), value: target
+    )
+    .background {
+      if sortable {
+        GeometryReader { proxy in
+          Color.clear.preference(
+            key: RowFrames.self, value: [item.id: proxy.frame(in: .named("rowCanvas"))])
+        }
+      }
+    }
+    .zIndex(lifted ? 5 : 0)
+    .transition(.opacity.combined(with: .offset(x: 8, y: 0)))
+  }
+}
+
 extension Card {
   func field(_ id: UUID, _ key: WritableKeyPath<Item, String>) -> Binding<String> {
     Binding(
@@ -11,9 +79,11 @@ extension Card {
         }
       })
   }
-  func row(_ item: Item, now: Date, divider: Bool = true, sortable: Bool = false) -> some View {
-    let open = expanded == item.id
-    let checked = item.done || fading.contains(item.id)
+  fileprivate func rowContent(
+    _ item: Item, now: Date, open: Bool, dimmed: Bool,
+    divider: Bool, sortable: Bool
+  ) -> some View {
+    let checked = item.done || dimmed
     return VStack(spacing: 0) {
       HStack(spacing: 10) {
         Button {
@@ -58,20 +128,12 @@ extension Card {
               if value.translation.height < -15 { expanded = nil }
             })
         if sortable {
-          VStack(spacing: 2.5) {
-            ForEach(0..<3, id: \.self) { _ in
-              HStack(spacing: 2.5) {
-                Circle().frame(width: 2.4, height: 2.4)
-                Circle().frame(width: 2.4, height: 2.4)
-              }
-            }
-          }.foregroundStyle(.secondary).frame(width: 17, height: 34).contentShape(Rectangle())
-            .pointerStyle(.grabIdle)
+          ReorderHandle()
             .accessibilityLabel("组内拖动排序")
             .highPriorityGesture(reorderGesture(item))
         }
       }.padding(.horizontal, 3)
-        .opacity(fading.contains(item.id) ? 0.62 : 1)
+        .opacity(dimmed ? 0.62 : 1)
       if open {
         VStack(alignment: .leading, spacing: 9) {
           TextField("任务名称", text: field(item.id, \.title), axis: .vertical).font(.headline)
@@ -107,7 +169,7 @@ extension Card {
               .foregroundStyle(.secondary)
             Spacer()
             Button {
-              pending = item.id
+              deleteTask(item.id)
             } label: {
               Image(systemName: "trash").foregroundStyle(.secondary)
             }.buttonStyle(HintStyle(tint: .red)).accessibilityLabel("删除任务")
@@ -117,24 +179,42 @@ extension Card {
       }
       if divider { Divider().padding(.leading, 33) }
     }
-    .background {
-      if drag?.source == item.id {
-        RoundedRectangle(cornerRadius: 11).fill(.regularMaterial)
-          .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(accent.opacity(0.42)))
-          .shadow(color: .black.opacity(0.17), radius: 5, y: 2)
+  }
+
+  func row(_ item: Item, clock: RowClock, divider: Bool = true, sortable: Bool = false) -> some View
+  {
+    let dimmed = fading.contains(item.id)
+    var visible = item
+    if dimmed { visible.done = false }
+    return RowContent(
+      card: self, item: visible, now: clock.displayTime(for: visible),
+      open: expanded == item.id, fading: dimmed, sortable: sortable,
+      divider: divider, reduce: reduce, lifted: drag?.source == item.id,
+      displacement: drag?.displacement(item.id) ?? 0, target: drag?.target
+    )
+    .equatable()
+  }
+}
+
+private struct ReorderHandle: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var hovering = false
+
+  var body: some View {
+    VStack(spacing: 2.5) {
+      ForEach(0..<3, id: \.self) { _ in
+        HStack(spacing: 2.5) {
+          Circle().frame(width: 2.4, height: 2.4)
+          Circle().frame(width: 2.4, height: 2.4)
+        }
       }
     }
-    .offset(y: drag?.displacement(item.id) ?? 0)
-    .animation(
-      drag?.source == item.id || reduce ? nil : .easeOut(duration: 0.15), value: drag?.target
-    )
-    .background(
-      GeometryReader { proxy in
-        Color.clear.preference(
-          key: RowFrames.self, value: [item.id: proxy.frame(in: .named("rowCanvas"))])
-      }
-    )
-    .zIndex(drag?.source == item.id ? 5 : 0)
-    .transition(.opacity.combined(with: .offset(x: 8, y: 0)))
+    .foregroundStyle(hovering ? Color.primary : Color.secondary)
+    .scaleEffect(hovering && !reduceMotion ? 1.15 : 1)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hovering)
+    .frame(width: 17, height: 34)
+    .contentShape(Rectangle())
+    .onHover { hovering = $0 }
+    .onDisappear { hovering = false }
   }
 }

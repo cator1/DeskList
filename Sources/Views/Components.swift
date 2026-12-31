@@ -44,7 +44,6 @@ struct HoverFeedback: ViewModifier {
       }
       .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
       .contentShape(Rectangle())
-      .pointerStyle(enabled ? .link : nil)
       .onHover { over = $0 }
       .onDisappear { over = false }
       .animation(reduceMotion ? nil : .easeOut(duration: 0.09), value: lit)
@@ -77,7 +76,7 @@ struct RushDot: View {
         .background(Circle().fill(Color.red.opacity(hovering ? 0.12 : 0)))
         .contentShape(Rectangle())
     }
-    .buttonStyle(.plain).focusEffectDisabled().pointerStyle(.link)
+    .buttonStyle(.plain).focusEffectDisabled()
     .onHover { hovering = $0 }
     .accessibilityLabel(active ? "取消手动紧急" : "标记为紧急")
     .accessibilityAddTraits(active ? .isSelected : [])
@@ -142,7 +141,7 @@ struct UrgencyTab: View {
         .foregroundStyle(.secondary).frame(height: 25)
       }.lineLimit(1).minimumScaleFactor(0.85).contentShape(Rectangle())
     }
-    .buttonStyle(.plain).pointerStyle(.link)
+    .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
