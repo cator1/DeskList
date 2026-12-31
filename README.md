@@ -4,7 +4,18 @@
 
 使用 SwiftUI 和 AppKit 开发。任务、草稿和历史备份只存放在本机，无需注册账号。
 
-## 快速开始
+## 下载安装
+
+**[下载 DeskList 1.2.0 通用版（ZIP）](https://github.com/cator1/DeskList/releases/download/v1.2.0/DeskList-1.2.0-macOS-universal.zip)** · [版本说明与 SHA-256 校验文件](https://github.com/cator1/DeskList/releases/tag/v1.2.0)
+
+适用于 macOS 15 及以上版本，包含 Apple 芯片和 Intel 两种架构。无需安装 Xcode。
+
+1. 解压 ZIP，将 `DeskList.app` 拖到「应用程序」。更新前请先从菜单栏退出旧版。
+2. 从「应用程序」打开 DeskList。需要登录时自动启动，可在「系统设置 → 通用 → 登录项与扩展」中添加。
+
+此版本使用本地临时签名，未使用 Developer ID 签名，未经 Apple 公证。macOS 可能阻止首次打开。请先核对来源和校验值，并阅读 [Apple 关于安全打开 App 的说明](https://support.apple.com/zh-cn/102445)。
+
+## 从源码构建
 
 在 Apple Silicon Mac、macOS 26 和 Xcode Command Line Tools 的 Swift 6.3 环境下完成测试。构建脚本使用 Swift 5 语言模式，无需下载第三方依赖。
 
