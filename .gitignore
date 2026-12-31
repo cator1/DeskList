@@ -1,0 +1,26 @@
+.build/
+.DS_Store
+*.app/
+*.json
+*.log
+*.xcuserstate
+xcuserdata/
+*.zip
+
+# 本地运行数据、备份与个人配置
+backups/
+recovery/
+*.gz
+*.original
+*.md.bak
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.entitlements.local
+.DeskList/
+DerivedData/
+.swiftpm/
